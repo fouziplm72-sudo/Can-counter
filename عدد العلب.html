@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Can Counter</title>
+  <style>
+    body { font-family: sans-serif; padding: 24px; background: #fafafa; }
+    h2 { margin-bottom: 8px; }
+    .worker { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+    button { padding: 6px 14px; border-radius: 8px; border: 1px solid #ccc; background: #f3f3f3; cursor: pointer; }
+    input[type="number"] { width: 70px; padding: 4px; }
+    .count { font-size: 18px; font-weight: bold; width: 60px; text-align: right; }
+    table { border-collapse: collapse; margin-top: 10px; }
+    th, td { border: 1px solid #ccc; padding: 6px 10px; text-align: center; }
+  </style>
+</head>
+<body>
+
+<h2>Can Counter</h2>
+<p>Tap a worker to add cans or use +bulk. You can delete absent workers for today.</p>
+
+<div id="workers"></div>
+<hr>
+<div id="controls"></div>
+<div id="historyWrap"></div>
+
+<script>
+const KEY = "canCounterV3";
+const defaultWorkers = [
+  "Fauzi","Mohamed","Hameed","Syed Ahmed (Tébessa)","Amine",
+  "Elias (Sebala)","Raouf","Tahou","Hossein","Mohamed (Achour)",
+  "Said","Éder","Fares","Djafar","Syed Ahmed (Biar)",
+  "Elias (Biar)","Anes","Ismail"
+];
+
+// Load saved data
+let today = new Date().toISOString().split('T')[0];
+let lastDay = localStorage.getItem(KEY + "_day");
+let counts = JSON.parse(localStorage.getItem(KEY + "_counts") || "{}");
+let history = JSON.parse(localStorage.getItem(KEY + "_history") || "[]");
+let addedWorkers = JSON.parse(localStorage.getItem(KEY + "_added") || "[]");
+let hiddenToday = JSON.parse(localStorage.getItem(KEY + "_hiddenToday") || "[]");
+
+// Reset daily if date changed
+if (lastDay !== today) {
+  localStorage.setItem(KEY + "_day", today);
+  localStorage.setItem(KEY + "_counts", "{}");
+  localStorage.setItem(KEY + "_hiddenToday", "[]");
+  counts = {};
+  hiddenToday = [];
+}
+
+// Build worker list (union of permanent + added)
+let workers = Array.from(new Set(defaultWorkers.concat(addedWorkers)));
+
+const container = document.getElementById("workers");
+const saveCounts = () => localStorage.setItem(KEY + "_counts", JSON.stringify(counts));
+
+// RENDER WORKERS
+function renderWorkers() {
+  container.innerHTML = "";
+  workers.forEach(name => {
+    if (hiddenToday.includes(name)) return; // skip hidden
+
+    if (!(name in counts)) counts[name] = 0;
+
+    const row = document.createElement("div");
+    row.className = "worker";
+
+    const label = document.createElement("div");
+    label.innerText = name;
+    label.style.width = "140px";
+
+    const countEl = document.createElement("div");
+    countEl.className = "count";
+    countEl.innerText = counts[name];
+
+    const addBtn = document.createElement("button");
+    addBtn.innerText = "+1";
+    addBtn.onclick = () => {
+      counts[name]++;
+      countEl.innerText = counts[name];
+      saveCounts();
+      updateTotal();
+    };
+
+    const minusBtn = document.createElement("button");
+    minusBtn.innerText = "-1";
+    minusBtn.onclick = () => {
+      counts[name] = Math.max(0, counts[name] - 1);
+      countEl.innerText = counts[name];
+      saveCounts();
+      updateTotal();
+    };
+
+    const bulk = document.createElement("input");
+    bulk.type = "number";
+    bulk.placeholder = "+bulk";
+    bulk.onchange = () => {
+      const v = parseInt(bulk.value);
+      if (!isNaN(v) && v > 0) {
+        counts[name] += v;
+        countEl.innerText = counts[name];
+        saveCounts();
+        updateTotal();
+      }
+      bulk.value = "";
+    };
+
+    const delBtn = document.createElement("button");
+    delBtn.innerText = "🗑️";
+    delBtn.title = "Hide for today";
+    delBtn.onclick = () => {
+      hiddenToday.push(name);
+      localStorage.setItem(KEY + "_hiddenToday", JSON.stringify(hiddenToday));
+      renderWorkers();
+    };
+
+    row.append(label, countEl, addBtn, minusBtn, bulk, delBtn);
+    container.append(row);
+  });
+}
+
+// Add new worker
+const controls = document.getElementById("controls");
+controls.innerHTML = `
+  <h3>Add Worker</h3>
+  <input id="newName" placeholder="name" style="padding:6px;"> 
+  <button id="addBtn">Add</button>
+  <button id="storeBtn">Store & Reset</button>
+  <button id="showHist">Show History</button>
+  <button id="clearHist">Clear History</button>
+  <div id="total" style="margin-top:10px;font-weight:bold;"></div>
+`;
+
+document.getElementById("addBtn").onclick = () => {
+  const name = document.getElementById("newName").value.trim();
+  if (!name) return;
+  if (workers.includes(name)) return alert("Worker already exists!");
+  addedWorkers.push(name);
+  localStorage.setItem(KEY + "_added", JSON.stringify(addedWorkers));
+  workers.push(name);
+  renderWorkers();
+};
+
+function updateTotal() {
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  document.getElementById("total").innerText = "Total cans today: " + total;
+}
+updateTotal();
+
+// STORE & RESET — overwrite history for this date
+document.getElementById("storeBtn").onclick = () => {
+  if (!confirm("Store today's results and reset?")) return;
+
+  // Remove any old record for today
+  history = history.filter(h => h.date !== today);
+
+  // Add new record
+  history.push({ date: today, counts });
+  localStorage.setItem(KEY + "_history", JSON.stringify(history));
+
+  // Reset counts and hidden workers
+  counts = {};
+  hiddenToday = [];
+  localStorage.setItem(KEY + "_counts", "{}");
+  localStorage.setItem(KEY + "_hiddenToday", "[]");
+  localStorage.setItem(KEY + "_day", today);
+  renderWorkers();
+  updateTotal();
+};
+
+// SHOW HISTORY
+document.getElementById("showHist").onclick = () => {
+  const wrap = document.getElementById("historyWrap");
+  wrap.innerHTML = "<h3>History (7 days max)</h3>";
+  if (history.length === 0) {
+    wrap.innerHTML += "<p>No history yet.</p>";
+    return;
+  }
+  const table = document.createElement("table");
+  const allNames = Array.from(new Set(workers.concat(...history.map(h => Object.keys(h.counts)))));
+  let html = `<tr><th>Date</th>${allNames.map(n => `<th>${n}</th>`).join('')}</tr>`;
+  history.forEach(h => {
+    html += `<tr><td>${h.date}</td>${allNames.map(n => `<td>${h.counts[n] || 0}</td>`).join('')}</tr>`;
+  });
+  table.innerHTML = html;
+  wrap.append(table);
+
+  // CSV export
+  const csvBtn = document.createElement("button");
+  csvBtn.innerText = "Export CSV";
+  csvBtn.onclick = () => {
+    let lines = [["Date", ...allNames].join(",")];
+    history.forEach(h => {
+      lines.push([h.date, ...allNames.map(n => h.counts[n] || 0)].join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "history.csv";
+    a.click();
+  };
+  wrap.append(csvBtn);
+};
+
+// CLEAR HISTORY
+document.getElementById("clearHist").onclick = () => {
+  if (!confirm("Clear all history?")) return;
+  history = [];
+  localStorage.setItem(KEY + "_history", "[]");
+  document.getElementById("historyWrap").innerHTML = "";
+};
+
+renderWorkers();
+</script>
+
+</body>
+</html>
